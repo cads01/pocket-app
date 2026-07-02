@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { useEffect, useState, useRef } from 'react'
-import { View, Text, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native'
+import { View, Text, FlatList, TouchableOpacity } from 'react-native'
+import LoadingSkeleton from '../../components/LoadingSkeleton'
 import { router } from 'expo-router'
 import * as Location from 'expo-location'
 import { supabase } from '../../lib/supabase'
@@ -63,7 +64,7 @@ export default function CleanerDashboard() {
     load()
   }
 
-  if (loading) return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0a0a0a' }}><ActivityIndicator color="#00d28e" /></View>
+  if (loading) return <View style={{ flex: 1, backgroundColor: '#0a0a0a' }}><LoadingSkeleton type="card" /></View>
 
   const upcoming = bookings.filter(b => b.status === 'assigned' || b.status === 'in_progress')
   const history = bookings.filter(b => b.status === 'completed' || b.status === 'reviewed')

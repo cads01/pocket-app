@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { useEffect, useState } from 'react'
-import { View, Text, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native'
+import { View, Text, FlatList, TouchableOpacity } from 'react-native'
+import LoadingSkeleton from '../../components/LoadingSkeleton'
 import { router } from 'expo-router'
 import { supabase } from '../../lib/supabase'
 import { Booking } from '../../lib/types'
@@ -28,7 +29,7 @@ export default function ClientDashboard() {
     setLoading(false)
   }
 
-  if (loading) return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0a0a0a' }}><ActivityIndicator color="#00d28e" /></View>
+  if (loading) return <View style={{ flex: 1, backgroundColor: '#0a0a0a' }}><LoadingSkeleton type="card" /></View>
 
   return (
     <View style={{ flex: 1, backgroundColor: '#0a0a0a', paddingHorizontal: 16, paddingTop: 8 }}>

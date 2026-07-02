@@ -1,10 +1,90 @@
 // @ts-nocheck
-import { useEffect, useState, useCallback } from 'react'
-import { View, Text, FlatList, TouchableOpacity, Image, Alert, ActivityIndicator, ScrollView, Dimensions, Modal } from 'react-native'
+import { useEffect, useState, useRef } from 'react'
+import { View, Text, FlatList, TouchableOpacity, Image, Alert, ActivityIndicator, ScrollView, Dimensions, Modal, Animated, PanResponder } from 'react-native'
+import LoadingSkeleton from '../../components/LoadingSkeleton'
 import { useLocalSearchParams } from 'expo-router'
 import * as ImagePicker from 'expo-image-picker'
 import { supabase } from '../../lib/supabase'
 import { BookingTask } from '../../lib/types'
+
+function TaskRow({ task, onToggle, onLongPress, showCamera, onTakePhoto }: {
+  task: BookingTask
+  onToggle: () => void
+  onLongPress: () => void
+  showCamera: boolean
+  onTakePhoto: () => void
+}) {
+  const translateX = useRef(new Animated.Value(0)).current
+  const opacity = useRef(new Animated.Value(1)).current
+  const onToggleRef = useRef(onToggle)
+  onToggleRef.current = onToggle
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gs) =>
+        Math.abs(gs.dx) > 10 && Math.abs(gs.dx) > Math.abs(gs.dy),
+      onPanResponderMove: (_, gs) => {
+        if (gs.dx > 0) {
+          translateX.setValue(Math.min(gs.dx, 120))
+          opacity.setValue(1 - Math.min(gs.dx / 300, 0.2))
+        }
+      },
+      onPanResponderRelease: (_, gs) => {
+        if (gs.dx > 80) onToggleRef.current()
+        Animated.parallel([
+          Animated.spring(translateX, { toValue: 0, useNativeDriver: true }),
+          Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: true }),
+        ]).start()
+      },
+      onPanResponderTerminate: () => {
+        Animated.parallel([
+          Animated.spring(translateX, { toValue: 0, useNativeDriver: true }),
+          Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: true }),
+        ]).start()
+      },
+    })
+  ).current
+
+  return (
+    <Animated.View style={{ transform: [{ translateX }], opacity }} {...panResponder.panHandlers}>
+      <TouchableOpacity
+        onPress={onToggle}
+        onLongPress={onLongPress}
+        activeOpacity={0.7}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          paddingVertical: 14,
+          paddingHorizontal: 16,
+          backgroundColor: task.is_completed ? '#0d2a1f' : '#111',
+          borderRadius: 12,
+          marginBottom: 4,
+          borderWidth: 1,
+          borderColor: task.is_completed ? '#1a3a2f' : '#1a1a1a',
+        }}
+      >
+        <View style={{
+          width: 24, height: 24, borderRadius: 8, borderWidth: 2,
+          borderColor: task.is_completed ? '#00d28e' : '#333',
+          backgroundColor: task.is_completed ? '#00d28e' : 'transparent',
+          justifyContent: 'center', alignItems: 'center',
+        }}>
+          {task.is_completed ? <Text style={{ color: '#0a0a0a', fontSize: 13, fontWeight: '700' }}>✓</Text> : null}
+        </View>
+        <Text style={{ color: task.is_completed ? '#888' : '#fff', fontSize: 15, flex: 1 }}>{task.task}</Text>
+        {showCamera && (
+          <TouchableOpacity
+            onPress={onTakePhoto}
+            style={{ backgroundColor: '#1a1a1a', borderRadius: 8, padding: 6 }}
+          >
+            <Text style={{ color: '#00d28e', fontSize: 16 }}>📷</Text>
+          </TouchableOpacity>
+        )}
+      </TouchableOpacity>
+    </Animated.View>
+  )
+}
 
 export default function TasksScreen() {
   const { bookingId } = useLocalSearchParams<{ bookingId: string }>()
@@ -81,7 +161,7 @@ export default function TasksScreen() {
   const beforePhotos = photos.filter(p => p.photo_type === 'before')
   const afterPhotos = photos.filter(p => p.photo_type === 'after')
 
-  if (loading) return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0a0a0a' }}><ActivityIndicator color="#00d28e" /></View>
+  if (loading) return <View style={{ flex: 1, backgroundColor: '#0a0a0a' }}><LoadingSkeleton type="list" /></View>
 
   return (
     <View style={{ flex: 1, backgroundColor: '#0a0a0a' }}>
@@ -155,44 +235,14 @@ export default function TasksScreen() {
           <View key={room} style={{ marginBottom: 16 }}>
             <Text style={{ color: '#00d28e', fontSize: 16, fontWeight: '700', marginBottom: 8 }}>{room}</Text>
             {tasks.filter(t => t.room === room).map(t => (
-              <TouchableOpacity
+              <TaskRow
                 key={t.id}
-                onPress={() => toggleTask(t.id, t.is_completed)}
-                onLongPress={() => {
-                  setSwipedTask(swipedTask === t.id ? null : t.id)
-                }}
-                activeOpacity={0.7}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 12,
-                  paddingVertical: 14,
-                  paddingHorizontal: 16,
-                  backgroundColor: t.is_completed ? '#0d2a1f' : '#111',
-                  borderRadius: 12,
-                  marginBottom: 4,
-                  borderWidth: 1,
-                  borderColor: t.is_completed ? '#1a3a2f' : '#1a1a1a',
-                }}
-              >
-                <View style={{
-                  width: 24, height: 24, borderRadius: 8, borderWidth: 2,
-                  borderColor: t.is_completed ? '#00d28e' : '#333',
-                  backgroundColor: t.is_completed ? '#00d28e' : 'transparent',
-                  justifyContent: 'center', alignItems: 'center',
-                }}>
-                  {t.is_completed ? <Text style={{ color: '#0a0a0a', fontSize: 13, fontWeight: '700' }}>✓</Text> : null}
-                </View>
-                <Text style={{ color: t.is_completed ? '#888' : '#fff', fontSize: 15, flex: 1 }}>{t.task}</Text>
-                {swipedTask === t.id && (
-                  <TouchableOpacity
-                    onPress={() => takePhoto(t.is_completed ? 'after' : 'before')}
-                    style={{ backgroundColor: '#1a1a1a', borderRadius: 8, padding: 6 }}
-                  >
-                    <Text style={{ color: '#00d28e', fontSize: 16 }}>📷</Text>
-                  </TouchableOpacity>
-                )}
-              </TouchableOpacity>
+                task={t}
+                onToggle={() => toggleTask(t.id, t.is_completed)}
+                onLongPress={() => setSwipedTask(swipedTask === t.id ? null : t.id)}
+                showCamera={swipedTask === t.id}
+                onTakePhoto={() => takePhoto(t.is_completed ? 'after' : 'before')}
+              />
             ))}
           </View>
         ))}

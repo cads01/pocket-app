@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { View, Text, TextInput, TouchableOpacity, FlatList, Alert, ActivityIndicator, ScrollView, Platform } from 'react-native'
+import LoadingSkeleton from '../../components/LoadingSkeleton'
 import { router } from 'expo-router'
 import { supabase } from '../../lib/supabase'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 
 const ROOMS = [
   { room: 'Kitchen', tasks: ['Countertops & surfaces', 'Sink & faucet', 'Stovetop & range', 'Microwave interior', 'Cabinet exteriors', 'Sweep & mop floor'] },
@@ -13,6 +15,7 @@ const ROOMS = [
 export default function BookScreen() {
   const [step, setStep] = useState(0)
   const [cleaners, setCleaners] = useState<any[]>([])
+  const [cleanersLoading, setCleanersLoading] = useState(true)
   const [selectedCleaner, setSelectedCleaner] = useState('')
   const [date, setDate] = useState('')
   const [address, setAddress] = useState('')
@@ -20,11 +23,37 @@ export default function BookScreen() {
   const [selectedRooms, setSelectedRooms] = useState(ROOMS.map(r => ({ room: r.room, tasks: r.tasks.map(t => ({ task: t, checked: true })) })))
   const [submitting, setSubmitting] = useState(false)
 
-  useEffect(() => { loadCleaners() }, [])
+  useEffect(() => {
+    loadCleaners()
+    restoreDraft()
+  }, [])
+
+  useEffect(() => {
+    AsyncStorage.setItem('booking_draft', JSON.stringify({
+      selectedCleaner, date, address, hours, selectedRooms, step,
+    })).catch(() => {})
+  }, [selectedCleaner, date, address, hours, selectedRooms, step])
+
+  async function restoreDraft() {
+    try {
+      const json = await AsyncStorage.getItem('booking_draft')
+      if (json) {
+        const d = JSON.parse(json)
+        if (d.selectedCleaner) setSelectedCleaner(d.selectedCleaner)
+        if (d.date) setDate(d.date)
+        if (d.address) setAddress(d.address)
+        if (d.hours) setHours(d.hours)
+        if (d.selectedRooms) setSelectedRooms(d.selectedRooms)
+        if (d.step !== undefined) setStep(d.step)
+      }
+    } catch {}
+  }
 
   async function loadCleaners() {
+    setCleanersLoading(true)
     const { data } = await supabase.from('cleaners').select('*').eq('verified', true).eq('active', true)
     if (data) setCleaners(data)
+    setCleanersLoading(false)
   }
 
   const toggleTask = (ri: number, ti: number) => {
@@ -75,6 +104,8 @@ export default function BookScreen() {
       if (tasks.length > 0) await supabase.from('booking_tasks').insert(tasks)
     }
 
+    await AsyncStorage.removeItem('booking_draft').catch(() => {})
+
     setSubmitting(false)
     Alert.alert('Success', 'Booking requested!', [{ text: 'OK', onPress: () => router.back() }])
   }
@@ -83,6 +114,10 @@ export default function BookScreen() {
     <ScrollView style={{ flex: 1, backgroundColor: '#0a0a0a', paddingHorizontal: 16 }}>
       {step === 0 && (
         <View style={{ paddingTop: 8 }}>
+          {cleanersLoading ? (
+            <LoadingSkeleton type="list" />
+          ) : (
+            <>
           <Text style={{ color: '#888', fontSize: 13, marginBottom: 12 }}>Select a cleaner</Text>
           {cleaners.map(c => (
             <TouchableOpacity
@@ -120,6 +155,8 @@ export default function BookScreen() {
             style={{ backgroundColor: '#00d28e', borderRadius: 12, padding: 16, alignItems: 'center', marginTop: 20, opacity: (!selectedCleaner || !date || !address) ? 0.5 : 1 }}>
             <Text style={{ color: '#0a0a0a', fontWeight: '700', fontSize: 16 }}>Next: Tasks</Text>
           </TouchableOpacity>
+            </>
+          )}
         </View>
       )}
 
