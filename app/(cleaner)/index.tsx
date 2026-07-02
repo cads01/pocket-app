@@ -1,17 +1,43 @@
 // @ts-nocheck
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { View, Text, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native'
 import { router } from 'expo-router'
+import * as Location from 'expo-location'
 import { supabase } from '../../lib/supabase'
 import { Booking } from '../../lib/types'
 
 export default function CleanerDashboard() {
   const [bookings, setBookings] = useState<Booking[]>([])
   const [loading, setLoading] = useState(true)
+  const [cleanerId, setCleanerId] = useState<string | null>(null)
+  const locationInterval = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
     load()
+    return () => {
+      if (locationInterval.current) clearInterval(locationInterval.current)
+    }
   }, [])
+
+  async function startLocationTracking(cleaner_id: string) {
+    const { status } = await Location.requestForegroundPermissionsAsync()
+    if (status !== 'granted') return
+
+    const sendLocation = async () => {
+      try {
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High })
+        await supabase.from('cleaner_locations').upsert({
+          cleaner_id,
+          latitude: loc.coords.latitude,
+          longitude: loc.coords.longitude,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'cleaner_id' })
+      } catch {}
+    }
+
+    await sendLocation()
+    locationInterval.current = setInterval(sendLocation, 30000)
+  }
 
   async function load() {
     const { data: { user } } = await supabase.auth.getUser()
@@ -19,6 +45,9 @@ export default function CleanerDashboard() {
 
     const { data: cleaner } = await supabase.from('cleaners').select('id').eq('profile_id', user.id).single()
     if (!cleaner) { setLoading(false); return }
+
+    setCleanerId(cleaner.id)
+    startLocationTracking(cleaner.id)
 
     const { data } = await supabase
       .from('bookings')

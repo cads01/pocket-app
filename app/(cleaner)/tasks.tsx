@@ -1,21 +1,33 @@
 // @ts-nocheck
-import { useEffect, useState } from 'react'
-import { View, Text, FlatList, TouchableOpacity, Alert, ActivityIndicator } from 'react-native'
+import { useEffect, useState, useCallback } from 'react'
+import { View, Text, FlatList, TouchableOpacity, Image, Alert, ActivityIndicator, ScrollView, Dimensions, Modal } from 'react-native'
 import { useLocalSearchParams } from 'expo-router'
+import * as ImagePicker from 'expo-image-picker'
 import { supabase } from '../../lib/supabase'
 import { BookingTask } from '../../lib/types'
 
 export default function TasksScreen() {
   const { bookingId } = useLocalSearchParams<{ bookingId: string }>()
   const [tasks, setTasks] = useState<BookingTask[]>([])
+  const [photos, setPhotos] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [uploadingPhoto, setUploadingPhoto] = useState<string | null>(null)
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null)
+  const [swipedTask, setSwipedTask] = useState<string | null>(null)
 
   useEffect(() => {
     if (bookingId) load()
   }, [bookingId])
 
   async function load() {
-    const { data } = await supabase.from('booking_tasks').select('*').eq('booking_id', bookingId).order('sort_order')
-    if (data) setTasks(data)
+    setLoading(true)
+    const [tasksRes, photosRes] = await Promise.all([
+      supabase.from('booking_tasks').select('*').eq('booking_id', bookingId).order('sort_order'),
+      supabase.from('task_photos').select('*').eq('booking_id', bookingId).order('created_at'),
+    ])
+    if (tasksRes.data) setTasks(tasksRes.data)
+    if (photosRes.data) setPhotos(photosRes.data)
+    setLoading(false)
   }
 
   async function toggleTask(id: string, current: boolean) {
@@ -26,52 +38,176 @@ export default function TasksScreen() {
     load()
   }
 
+  async function takePhoto(type: 'before' | 'after') {
+    const { status } = await ImagePicker.requestCameraPermissionsAsync()
+    if (status !== 'granted') {
+      Alert.alert('Permission needed', 'Camera access is required for photos')
+      return
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      quality: 0.7,
+      allowsEditing: false,
+    })
+    if (!result.canceled && result.assets[0]) {
+      await uploadPhoto(result.assets[0].uri, type)
+    }
+  }
+
+  async function uploadPhoto(uri: string, photoType: string) {
+    setUploadingPhoto(photoType)
+    try {
+      const formData = new FormData()
+      const filename = uri.split('/').pop() || 'photo.jpg'
+      formData.append('file', { uri, type: 'image/jpeg', name: filename } as any)
+      formData.append('booking_id', bookingId)
+      formData.append('photo_type', photoType)
+
+      const res = await fetch('https://pocket-admin-one.vercel.app/api/upload', {
+        method: 'POST',
+        body: formData,
+        credentials: 'include',
+      })
+      const data = await res.json()
+      if (data.error) throw new Error(data.error)
+      load()
+    } catch (err: any) {
+      Alert.alert('Upload failed', err.message)
+    }
+    setUploadingPhoto(null)
+  }
+
   const rooms = [...new Set(tasks.map(t => t.room))]
   const completed = tasks.filter(t => t.is_completed).length
+  const beforePhotos = photos.filter(p => p.photo_type === 'before')
+  const afterPhotos = photos.filter(p => p.photo_type === 'after')
+
+  if (loading) return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0a0a0a' }}><ActivityIndicator color="#00d28e" /></View>
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#0a0a0a', paddingHorizontal: 16 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 16, marginTop: 8 }}>
-        <Text style={{ color: '#888', fontSize: 13 }}>{completed}/{tasks.length} tasks</Text>
-        <Text style={{ color: completed === tasks.length ? '#00d28e' : '#ffd700', fontSize: 13, fontWeight: '600' }}>
-          {completed === tasks.length ? '✓ Complete' : `${Math.round((completed / tasks.length) * 100)}%`}
-        </Text>
-      </View>
+    <View style={{ flex: 1, backgroundColor: '#0a0a0a' }}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}>
+        {/* Progress */}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginVertical: 16 }}>
+          <Text style={{ color: '#888', fontSize: 13 }}>{completed}/{tasks.length} tasks</Text>
+          <Text style={{ color: completed === tasks.length ? '#00d28e' : '#ffd700', fontSize: 13, fontWeight: '600' }}>
+            {completed === tasks.length ? 'All Complete ✓' : `${Math.round((completed / tasks.length) * 100)}%`}
+          </Text>
+        </View>
 
-      <FlatList
-        data={rooms}
-        keyExtractor={r => r}
-        renderItem={({ item: room }) => (
-          <View style={{ marginBottom: 20 }}>
+        {/* Before/After photo strip */}
+        <View style={{ marginBottom: 20 }}>
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+            <View style={{ flex: 1 }}>
+              <TouchableOpacity
+                onPress={() => takePhoto('before')}
+                disabled={uploadingPhoto !== null}
+                style={{ backgroundColor: '#111', borderRadius: 12, borderWidth: 1, borderColor: '#1a1a1a', padding: 12, alignItems: 'center', minHeight: 100, justifyContent: 'center' }}
+              >
+                {uploadingPhoto === 'before' ? (
+                  <ActivityIndicator color="#00d28e" />
+                ) : beforePhotos.length > 0 ? (
+                  <View>
+                    {beforePhotos.slice(-1).map(p => (
+                      <TouchableOpacity key={p.id} onPress={() => setPhotoPreview(p.url)}>
+                        <Image source={{ uri: p.url }} style={{ width: '100%', height: 80, borderRadius: 8 }} />
+                      </TouchableOpacity>
+                    ))}
+                    <Text style={{ color: '#00d28e', fontSize: 11, textAlign: 'center', marginTop: 4 }}>{beforePhotos.length} photos</Text>
+                  </View>
+                ) : (
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={{ fontSize: 24, opacity: 0.3 }}>📷</Text>
+                    <Text style={{ color: '#555', fontSize: 11, marginTop: 4 }}>Add Before Photo</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+            <View style={{ flex: 1 }}>
+              <TouchableOpacity
+                onPress={() => takePhoto('after')}
+                disabled={uploadingPhoto !== null}
+                style={{ backgroundColor: '#111', borderRadius: 12, borderWidth: 1, borderColor: '#1a1a1a', padding: 12, alignItems: 'center', minHeight: 100, justifyContent: 'center' }}
+              >
+                {uploadingPhoto === 'after' ? (
+                  <ActivityIndicator color="#00d28e" />
+                ) : afterPhotos.length > 0 ? (
+                  <View>
+                    {afterPhotos.slice(-1).map(p => (
+                      <TouchableOpacity key={p.id} onPress={() => setPhotoPreview(p.url)}>
+                        <Image source={{ uri: p.url }} style={{ width: '100%', height: 80, borderRadius: 8 }} />
+                      </TouchableOpacity>
+                    ))}
+                    <Text style={{ color: '#00d28e', fontSize: 11, textAlign: 'center', marginTop: 4 }}>{afterPhotos.length} photos</Text>
+                  </View>
+                ) : (
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={{ fontSize: 24, opacity: 0.3 }}>📷</Text>
+                    <Text style={{ color: '#555', fontSize: 11, marginTop: 4 }}>Add After Photo</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+
+        {/* Task list by room */}
+        {rooms.map(room => (
+          <View key={room} style={{ marginBottom: 16 }}>
             <Text style={{ color: '#00d28e', fontSize: 16, fontWeight: '700', marginBottom: 8 }}>{room}</Text>
             {tasks.filter(t => t.room === room).map(t => (
               <TouchableOpacity
                 key={t.id}
                 onPress={() => toggleTask(t.id, t.is_completed)}
+                onLongPress={() => {
+                  setSwipedTask(swipedTask === t.id ? null : t.id)
+                }}
+                activeOpacity={0.7}
                 style={{
-                  flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 12,
-                  backgroundColor: '#111', borderRadius: 10, marginBottom: 4,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  paddingVertical: 14,
+                  paddingHorizontal: 16,
+                  backgroundColor: t.is_completed ? '#0d2a1f' : '#111',
+                  borderRadius: 12,
+                  marginBottom: 4,
+                  borderWidth: 1,
+                  borderColor: t.is_completed ? '#1a3a2f' : '#1a1a1a',
                 }}
               >
                 <View style={{
-                  width: 22, height: 22, borderRadius: 6, borderWidth: 2,
+                  width: 24, height: 24, borderRadius: 8, borderWidth: 2,
                   borderColor: t.is_completed ? '#00d28e' : '#333',
                   backgroundColor: t.is_completed ? '#00d28e' : 'transparent',
                   justifyContent: 'center', alignItems: 'center',
                 }}>
-                  {t.is_completed && <Text style={{ color: '#0a0a0a', fontSize: 12, fontWeight: '700' }}>✓</Text>}
+                  {t.is_completed ? <Text style={{ color: '#0a0a0a', fontSize: 13, fontWeight: '700' }}>✓</Text> : null}
                 </View>
-                <Text style={{ color: t.is_completed ? '#555' : '#fff', fontSize: 14, flex: 1 }}>{t.task}</Text>
+                <Text style={{ color: t.is_completed ? '#888' : '#fff', fontSize: 15, flex: 1 }}>{t.task}</Text>
+                {swipedTask === t.id && (
+                  <TouchableOpacity
+                    onPress={() => takePhoto(t.is_completed ? 'after' : 'before')}
+                    style={{ backgroundColor: '#1a1a1a', borderRadius: 8, padding: 6 }}
+                  >
+                    <Text style={{ color: '#00d28e', fontSize: 16 }}>📷</Text>
+                  </TouchableOpacity>
+                )}
               </TouchableOpacity>
             ))}
           </View>
-        )}
-        ListEmptyComponent={() => (
-          <View style={{ alignItems: 'center', paddingVertical: 40 }}>
-            <Text style={{ color: '#555' }}>No tasks for this booking</Text>
-          </View>
-        )}
-      />
+        ))}
+      </ScrollView>
+
+      {/* Photo preview modal */}
+      <Modal visible={!!photoPreview} transparent animationType="fade" onRequestClose={() => setPhotoPreview(null)}>
+        <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center' }}
+          onPress={() => setPhotoPreview(null)}>
+          {photoPreview && (
+            <Image source={{ uri: photoPreview }} style={{ width: Dimensions.get('window').width - 32, height: Dimensions.get('window').width - 32, borderRadius: 12 }}
+              resizeMode="contain" />
+          )}
+        </TouchableOpacity>
+      </Modal>
     </View>
   )
 }
